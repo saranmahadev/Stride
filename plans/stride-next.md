@@ -11,6 +11,8 @@
 - Specs go stale. In 257 OpenSpec repositories, about 70% of the scenario and test contradictions that were followed over time never had the scenario updated [R1].
 - The agent marks its own homework. A study of one gated workflow noted that almost every control was an instruction carried out by the same model it was meant to constrain [R2].
 
+**Stride has no AI of its own.** It works inside the coding agent people already use. The agent thinks and writes; skills tell it how; the `stride` command line checks the result.
+
 **The principle.** *Done is computed, never claimed.* An agent can write specs, code and tests. It cannot tick a box that makes something count as finished.
 
 **What happens to today's Stride.** It is replaced outright, as you asked. No migration path. Section 3 shows why: today it reports a sprint as complete when the repository contains no code.
@@ -62,7 +64,7 @@ All from the AI Engineer channel unless noted, and all through excerpts or notes
 | Talk | Point | What Stride takes from it |
 |---|---|---|
 | Sean Grove, *The New Code* (2025) [T1] | The spec is the durable artifact. Specs should be testable, and conflicts between them should block publication the way a type error does. | Requirements with IDs, linked tests and a spec check |
-| Rajath Kotyal, *Specs have bugs too* (2026) [T2] | Check the spec before handing it over. Translate a requirement several times; if the versions disagree logically, it is ambiguous. | An ambiguity check in `stride-shape`. Solver support comes later. |
+| Rajath Kotyal, *Specs have bugs too* (2026) [T2] | Check the spec before handing it over. Translate a requirement several times; if the versions disagree logically, it is ambiguous. | An ambiguity check in `stride-specify`. Solver support comes later. |
 | Dex Horthy, *No Vibes Allowed*, then his later corrections [T3] | Keep context small and work in vertical slices. He later withdrew the advice not to read the code: reading the plan is not enough. | Slices, short skills, and evidence that sits beside the diff instead of replacing it |
 | Dex Horthy, *A software factory needs pressure in both directions* (2026) [T4] | Starting work needs matching pressure from tests, CI and review. Plan, but do not over-plan. Use deterministic tools against slop. | The gate is the product; the skills feed it |
 | Barry Zhang and Mahesh Murag, *Don't Build Agents, Build Skills Instead* (2025) [T5] | Package expertise as folders of instructions and scripts. | Agent Skills as the only instruction format |
@@ -123,9 +125,13 @@ That combination is the product. It should be tested against these tools, not ju
 
 ```text
 stride.toml                      settings: test reports, path risk rules, profile
+specs/product.md                 goals, users, what is out of scope
 specs/auth.md                    living spec, one file per capability
 .stride/changes/add-login/       one folder per change in progress
     change.md                    why, risk level, spec delta, slices
+    review.md                    findings from the fresh-context review
+.stride/adopt/                   notes from mapping existing code
+.stride/local/                   current step on this machine, not committed
 .stride/decisions/D-0007.md      a choice, its reason, what it affects
 .stride/waivers/W-0003.md        an exception, its owner and expiry date
 .stride/archive/                 finished changes
@@ -211,40 +217,74 @@ flowchart LR
 
 Path rules set the minimum level. An agent may raise it but never lower it.
 
-### 7.5 The lifecycle
+### 7.5 The lifecycle, step by step
 
-| Stage | The agent does | The human does | Proof kept |
-|---|---|---|---|
-| Shape | Interviews you, drafts the delta, flags ambiguity | Answers, decides | Decisions |
-| Approve | Nothing | Reads one page and approves | Approval tied to the text |
-| Build | One vertical slice at a time, test first | Steers if needed | Test runs |
-| Check | Fresh-context review, runs `stride check` | Reviews the diff with its evidence | Gate result, review |
-| Merge | Folds the delta into the living spec | Merges | Evidence pack |
-| Operate | Turns a bug into a requirement or a missing example | Prioritises | Link from bug to requirement |
+The interactive version, with the exact files each step writes, is the [Stride project flow](https://claude.ai/artifact/Xjsh8LujXyvZXGH87vLjNN) page.
+
+| Step | Skill | Colour | Writes | Finished when |
+|---|---|---|---|---|
+| Set up | `stride-setup` | Grey | `stride.toml`, skills, hooks, CI gate | The gate can read test results |
+| Interview (greenfield) | `stride-discover` | Yellow | `specs/product.md`, decisions | Nothing is guessed; unknowns are listed |
+| Scaffold (greenfield) | `stride-scaffold` | Amber | Minimal app, one test | The gate is live before any feature |
+| Map one area (brownfield) | `stride-map` | Orange | `.stride/adopt/` | Behaviour and doubts are listed |
+| Record today (brownfield) | `stride-baseline` | Rust | Inferred specs, tests | Tests pin current behaviour; no source changed |
+| Confirm (brownfield) | `stride-brief` | White: you | Accepted specs | You answered for each one |
+| Size the change | `stride-triage` | Rose | `change.md` | Level set; path rules give the minimum |
+| Specify | `stride-specify` | Pink | Spec delta, decisions | Every requirement has an ID and example |
+| Slice | `stride-slice` | Violet | Slices in `change.md` | Each slice can be tested alone |
+| Approve the plan | `stride-brief` | White: you | Nothing; draft PR review | A named person approved this text |
+| Build a slice | `stride-build` | Blue | Tests, code | New tests failed first and now pass |
+| Review | `stride-review` | Sky | `review.md` | Every finding fixed or answered |
+| Ship | `stride-ship` | Teal | Living spec, archive | Folded text matches the approved text |
+| The gate | `stride-prove` | Green | Nothing; runs in CI | All rules pass |
+| Read and merge | none, on purpose | White: you | Merge | You read the code too |
+| Learn from use | `stride-fix` | Lime | New change, failing test | The bug is reproduced |
+
+Three details that follow from how Git hosts work:
+
+- **The spec folds before the gate, not after the merge.** CI has to check the final state of the branch, so `stride fold` runs on the branch first.
+- **One pull request, two looks.** It opens as a draft holding only the change folder, for plan approval. Code is added to the same pull request afterwards.
+- **Working alone is weaker.** You cannot approve your own pull request, and an agent using your login looks like you. Stride records a solo approval as declared, not attested, and the evidence page says so.
 
 This replaces "sprints". A sprint is a period of time; what Stride tracks is a change.
 
-### 7.6 Skills
+### 7.6 Working inside coding agents
 
-Five skills in the open Agent Skills format, replacing 12 commands and the 9-format converter.
+**What changed in the market.** Most agents now read the same skill format, and about 57 of them read one shared folder, `.agents/skills/` [A1]. The old converter for 20 agents and 9 formats is no longer needed. Two folders cover most users: `.agents/skills/` and, for Claude Code, `.claude/skills/`.
 
-| Skill | Purpose |
+**Four layers keep the agent on the process.** Only the last is a guarantee.
+
+| Layer | What it does | Limit |
+|---|---|---|
+| Skills | One per step, loaded only when needed | The agent can ignore them |
+| CLI | `stride next` names the step and skill. `stride done` refuses to close a step and lists what is missing. | The agent can skip the command |
+| Hooks | At start, load the current step. Before an edit, `stride guard` refuses files outside the step. Before stopping, `stride check --fast` sends missing proof back to the agent. | Can be turned off on the machine |
+| CI gate | Decides whether the change can merge | Needs branch protection |
+
+**Support levels**
+
+| Level | Agents |
 |---|---|
-| `stride-shape` | Interview, then write the spec delta and slices |
-| `stride-build` | Build the next slice, test first |
-| `stride-check` | Review against the spec in a fresh context, then fix gaps |
-| `stride-fix` | Reproduce a bug, link it to a requirement, repair it |
-| `stride-adopt` | Bring existing code under spec, one capability at a time |
+| Skills and hooks, wiring confirmed in Spec Kit's source [A2] | Claude Code, Codex, Cursor, GitHub Copilot, Gemini CLI, OpenCode, Devin (formerly Windsurf), Qwen Code, Mistral Vibe, Tabnine |
+| Skills, with hooks reported in docs but still to be tested [A3] | Factory Droid, Kiro, Cline, Antigravity |
+| Skills only, shared folder | Amp, Augment, Crush, Goose, Junie, Kilo Code, Kimi Code, OpenHands, Pi, Qoder, Roo Code, Rovo Dev, Warp, Zed and others |
+| Skills only, own folder | CodeBuddy, Continue, IBM Bob, Lingma, Trae and others |
+| No integration needed | Any agent that can run a command: `stride next` prints the same instructions |
 
-- **Budget:** under 800 words each and 4,000 in total, against 11,045 today.
+"Confirmed" means another tool ships that wiring. Stride still has to test each one, including whether a stop hook really makes the agent continue. Test order follows use: Stack Overflow's 2026 survey has Claude Code at 65.5%, Copilot 58.7%, Codex 29.5%, Cursor 25.5% and Antigravity 16% [A4].
+
+**`stride init` writes per agent:** the skills folder, a marked block in `AGENTS.md`, and the hook file where supported. Existing content is kept. Claude Code reads `AGENTS.md` only when there is no `CLAUDE.md` [A5], so where one exists Stride adds an `@AGENTS.md` line to it.
+
+**Skill rules**
+
+- **14 skills, under 350 words each, under 5,000 in total**, against 11,045 today. This is more than the five first proposed, because each step now has its own specialist. The cost is about 1,400 tokens of names and descriptions at startup, and a greater chance of the wrong one triggering. `stride next` naming the exact skill is the answer to that.
 - **Logic goes in the CLI.** Skills call `stride ... --json` and do not describe rules in prose.
-- **Every skill is tested with and without itself.** If a line changes nothing, delete it.
-- **Hooks** run `stride check --fast` when the agent stops, where supported. They are a convenience; CI is the enforcement.
-- **Support tiers:** Claude Code, Codex, Cursor and Copilot tested on every release. Other tools that read skills are listed as untested.
+- **Every skill is tested with and without itself.** If a line changes nothing, delete it. If two skills are always used together, merge them.
+- **Colours** appear in the terminal, the HTML evidence page and the docs. Agent chat windows may show plain text, so the step name always appears too.
 
 ### 7.7 Existing codebases
 
-`stride-adopt` drafts requirements from existing tests and code, marked `inferred`. Inferred requirements never block. A person promotes them one at a time. The gate therefore applies only to accepted specs and new changes, so a large old repository can start on day one without hundreds of failures.
+`stride-map` and `stride-baseline` draft requirements from existing tests and code, marked `inferred`. Inferred requirements never block. A person promotes them one at a time. The gate therefore applies only to accepted specs and new changes, so a large old repository can start on day one without hundreds of failures.
 
 ### 7.8 Evidence pack and profiles
 
@@ -276,7 +316,8 @@ crates/
     rules/            one file per gate rule
     git.rs            compare against the target branch
   stride-cli/         the `stride` command
-skills/               the five skills and their tests
+skills/               the 14 skills and their tests
+agents/               one small file per agent: folders, hook format
 action/               GitHub Action
 bench/                public benchmark (Python scripts are fine here)
 ```
@@ -297,20 +338,21 @@ The same binaries go on GitHub Releases, for CI systems without Python.
 ```mermaid
 flowchart TD
   subgraph Greenfield
-    G1[Set up] --> G2[Interview] --> G3[Draft first specs] --> G4[Pick a walking skeleton]
+    G1[Set up] --> G2[Interview] --> G3[Scaffold]
   end
   subgraph Brownfield
-    B1[Set up] --> B2[Map one area] --> B3[Draft what it does today] --> B4[Confirm or correct]
+    B1[Set up] --> B2[Map one area] --> B3[Record today] --> B4[You confirm]
   end
-  G4 --> S{Size the change}
+  G3 --> S[Size the change]
   B4 --> S
-  S -->|patch| K{Gate in CI}
-  S -->|standard or controlled| P[Shape] --> A[Approve one page] --> D[Build a slice] --> R[Review the diff] --> K
+  S -->|standard or controlled| P[Specify] --> L[Slice] --> A[You approve the plan] --> D[Build a slice]
+  S -->|patch| D
+  D --> R[Review] --> H[Ship] --> K{Gate in CI}
   K -->|proof missing| D
-  K -->|requirement was wrong| P
-  K -->|proof complete| M[Merge] --> O[Run and learn]
+  K -->|spec was wrong| P
+  K -->|proof complete| M[You read and merge] --> O[Learn from use]
   O -->|bug or new need| S
-  O -->|unmapped area, brownfield| B2
+  O -->|next unmapped area| B2
 ```
 
 ## 9. Removing the old version
@@ -341,11 +383,11 @@ Each phase ends on a test, not a date. I left out calendar estimates because the
 - *Exit:* an adversarial suite in which an agent tries to cheat (self-approval, skipped tests, fake tags, edited settings, deleted tests). Every attempt is blocked or explicitly documented as a limit. Stride's own PRs must pass the gate from here on.
 
 **Phase 3. Skills**
-- The five skills, hooks and tests on the four main agents.
+- The skills, hooks, `next`, `done` and `guard`. Full tests on Claude Code, Copilot, Codex and Cursor first, then the rest of the hooks group.
 - *Exit:* each skill beats no skill on its own test set, inside the word budget. A new user gets from install to a first gated change in under 15 minutes.
 
 **Phase 4. Existing code and benchmark**
-- `stride-adopt`, `impact`, coverage links for Python and TypeScript, rule 10, and the benchmark in section 11.
+- `stride-map`, `stride-baseline`, `impact`, coverage links for Python and TypeScript, rule 10, and the benchmark in section 11.
 - *Exit:* three real open-source repositories adopted. Benchmark results reviewed against the kill criteria.
 
 **Phase 5. Controlled profile**
@@ -415,12 +457,13 @@ A naming risk to accept knowingly: security teams already use STRIDE for threat 
 | Better models make process unnecessary | Skills are disposable. Approval and proof are still needed when models improve. |
 | False alarms from rules 3 and 4 | Reaffirming takes one command; measure the rate in the benchmark |
 | Compliance claims go too far | Say "produces evidence for", never "compliant". Expert review before release. |
-| One maintainer | Small core, few agents tested, no hosted service |
+| One maintainer | Small core, no hosted service. Agents are described in data files, so adding one needs no Rust. |
+| Agents change their hook formats | Test each supported agent on a schedule. If hooks break, skills and the CI gate still work. |
 | Rust slows early changes and narrows who can contribute | Keep rules small and separate. Skills, templates and the benchmark need no Rust. |
 
 ## 15. Not in the first release
 
-Hosted dashboard, accounts, agent personas, multi-agent orchestration, spec-to-code regeneration, project metrics, slide generation, Jira sync, a graph database, and support claims for 20 agents.
+Hosted dashboard, accounts, agent personas, multi-agent orchestration, spec-to-code regeneration, project metrics, slide generation, Jira sync, a graph database, and any claim to support an agent we have not tested.
 
 ## 16. First pull requests
 
@@ -465,6 +508,13 @@ Hosted dashboard, accounts, agent personas, multi-agent orchestration, spec-to-c
 - Kiro: excerpts, including [this review](https://axonbuild.com/blog/kiro-ide-review/)
 - [C1] [spec-compare](https://github.com/cameronsjo/spec-compare/blob/main/docs/comparison.md), through a fetch summary
 - [C2] [Tessl profile](https://www.ai.engineer/orgs/tessl). Excerpt; another source still lists the framework as closed beta.
+
+**Agent integration**
+- [A1] [vercel-labs/skills agent table](https://github.com/vercel-labs/skills/blob/main/docs/agents.md), through a fetch summary. [OpenSpec's supported tools](https://github.com/Fission-AI/OpenSpec/blob/main/docs/supported-tools.md), read directly, still lists tool-specific folders for many of them.
+- [A2] [Spec Kit integrations source](https://github.com/github/spec-kit/tree/main/src/specify_cli/integrations), read directly.
+- [A3] Excerpts: [Factory hooks](https://docs.factory.ai/reference/hooks-reference), [Kiro hooks](https://kiro.dev/docs/hooks/types/), [Cline hooks](https://cline.bot/blog/cline-v3-36-hooks), [Antigravity, third party](https://www.prismor.dev/guides/cover-other-agents)
+- [A4] [Stack Overflow 2026 survey](https://survey.stackoverflow.co/2026/ai/data/ai-code-agent). Excerpt.
+- [A5] [Claude Code and AGENTS.md](https://max.nardit.com/articles/claude-code-reads-agents-md). Excerpt, third party.
 
 **Regulation**
 - [G1] [SOC 2 and AI-generated code](https://topdevz.com/blog/soc-2-and-ai-generated-code-what-auditors-ask-in-2026/). Excerpt.

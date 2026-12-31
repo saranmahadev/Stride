@@ -13,11 +13,13 @@
 
 **Stride has no AI of its own.** It works inside the coding agent people already use. The agent thinks and writes; skills tell it how; the `stride` command line checks the result.
 
+**The core idea: the spec is the map of the code.** Each requirement points to the exact functions that carry it out, and each function points back. The agent starts at the requirement and goes straight to the code. Searching is the last resort, not the first step.
+
 **The principle.** *Done is computed, never claimed.* An agent can write specs, code and tests. It cannot tick a box that makes something count as finished.
 
 **What happens to today's Stride.** It is replaced outright, as you asked. No migration path. Section 3 shows why: today it reports a sprint as complete when the repository contains no code.
 
-**Order of work.** Clean slate, trace kernel, merge gate, skills, brownfield adoption and benchmark, controlled profile, launch. Each phase has an exit test, and the launch depends on benchmark results.
+**Order of work.** Clean slate, trace kernel, spec graph, merge gate, skills, brownfield adoption and benchmark, controlled profile, launch. Each phase has an exit test, and the launch depends on benchmark results.
 
 **Three decisions I need from you** are in section 12: the version number, the first compliance profile and the benchmark budget.
 
@@ -99,13 +101,14 @@ Stride can produce evidence for these. It cannot make anyone compliant, and the 
 | **Beads** 1.5.1 | Dependency graph of tasks; "what is ready next" works well across agents. | Tracks tasks, not requirements or proof. Runs on its own database. | Take the "ready" idea |
 | **artgraph** 0.4.0 | **Closest to this plan.** Deterministic graph of requirements, docs, code and tests, with a CI gate and skills. | Early: 15 stars at the time read. Only TypeScript is documented. No approvals or recorded waivers, and pass/fail results are not mentioned. | Validates the idea and removes any claim to be first |
 
-**The honest position.** Traceability alone is not a moat: artgraph has it, and dozens of Spec Kit extensions touch trace, drift or evidence. I did not find one tool that combines all five of these by default:
+**The honest position.** Traceability alone is not a moat: artgraph has it, and dozens of Spec Kit extensions touch trace, drift or evidence. I did not find one tool that combines all six of these by default:
 
 1. requirements with permanent IDs that outlive the change
 2. links proven by test runs, not only by tags
 3. approvals tied to the exact text that was approved
 4. a gate that runs where the agent cannot edit the result
 5. light handling for small changes
+6. those same links used as the agent's way around the code
 
 That combination is the product. It should be tested against these tools, not just asserted.
 
@@ -127,6 +130,7 @@ That combination is the product. It should be tested against these tools, not ju
 stride.toml                      settings: test reports, path risk rules, profile
 specs/product.md                 goals, users, what is out of scope
 specs/auth.md                    living spec, one file per capability
+specs/auth.map                   generated links from each requirement to its code
 .stride/changes/add-login/       one folder per change in progress
     change.md                    why, risk level, spec delta, slices
     review.md                    findings from the fresh-context review
@@ -151,40 +155,80 @@ After 5 failed logins within 10 minutes, the account MUST be locked for 15 minut
 
 Rules: behaviour only, one obligation per ID, at least one example, and IDs are never reused.
 
-### 7.2 The graph
+### 7.2 The spec graph
 
-Files in git are the source. The graph is computed from them on each run, so there is no database to sync and no merge conflicts in a graph file.
+Requirements and code live in one graph. This is the centre of Stride: the gate, the skills and the CLI all read it.
 
 ```mermaid
 flowchart LR
   Decision -->|explains| Requirement
   Change -->|adds or edits| Requirement
-  Change -->|split into| Slice
   Approval -->|covers exact text of| Change
   Test -->|checks| Requirement
   Run[Test run] -->|result of| Test
-  Test -->|executes| Code
+  Requirement -->|carried out by| Function
+  Test -->|reaches| Function
+  Function -->|calls| Function
   Waiver -->|excuses| Requirement
 ```
 
-**Each link records how it is known.** This matters most, because an agent can add a tag to any test.
+**Spec first, search last.** For any task, the agent moves in this order:
+
+1. Read the list of requirement titles (`stride index`). It is short, so nothing needs searching.
+2. Open the closest requirement and its examples.
+3. Follow its links to the exact functions and tests (`stride context AUTH-003`).
+4. Look at the neighbours: callers, and other requirements that share the same code.
+5. Search only if the map has no answer. Stride records that as a gap, so the next agent does not have to search for it.
+
+`stride context AUTH-003` returns one small packet: the requirement, its examples, the functions with file and line, who calls them, the tests, past decisions, and the other requirements at risk.
+
+**How links are made.** Nobody tags code by hand.
+
+| Source | What it gives |
+|---|---|
+| The test run | A test named `[AUTH-003]` passes. Coverage shows which functions it reached. |
+| The change | Functions written while building a slice are proposed as links for that slice's requirement. |
+| The code itself | A parser reads functions, imports and calls, so neighbours are known. No AI is involved. |
+
+**Keeping links useful.** A sign-in test also passes through helpers such as `findUser()`. A function reached by many requirements is marked *shared* and ranked last, so the agent sees the specific code first. This ranking is the hardest part to get right and needs testing early.
+
+**Keeping links true.**
+
+- `specs/auth.map` is generated, readable and committed, so a pull request shows "AUTH-003 now also uses `recordFailure()`".
+- When code moves or is renamed, Stride matches it by content and updates the link.
+- CI rebuilds the map from the real test run. If it differs from the committed one, the gate says so, and `stride sync` fixes it.
+- Merge conflicts in a map are settled by regenerating it, never by hand.
+
+**Each link records how it is known.** This matters because an agent can put an ID on any test.
 
 | Level | Meaning | Example |
 |---|---|---|
 | Declared | Someone wrote it down | A test named `[AUTH-003] locks after five failures` |
-| Observed | A tool measured it | The test ran and passed in CI; coverage shows it reached `login.py` |
+| Observed | A tool measured it | The test passed in CI and reached `recordFailure()` |
 | Attested | An identified person confirmed it | A code owner approved this exact version |
 
-**Linking works in any language**, because the ID goes in the test name and Stride reads standard JUnit XML results. Links to code come from coverage where the language supports per-test coverage: Python and TypeScript first. Elsewhere, Stride stops at requirement to test and says so.
+**Unmapped code is visible.** `stride map` shows the share of functions that belong to a requirement and lists those that do not. In a brownfield project this starts near zero and grows with each area. It is a guide, never a target the gate enforces.
 
-**Questions the graph answers:**
+**Questions the graph answers**
 
-- `stride trace AUTH-003`: the requirement, its tests, code, decisions and approvals
-- `stride impact src/login.py`: which requirements a change could break
-- `stride next`: slices with nothing blocking them
-- `stride gaps`: requirements with no passing test
+| Command | Answer |
+|---|---|
+| `stride index` | All requirements, one line each |
+| `stride context AUTH-003` | Everything needed to work on it |
+| `stride context src/auth/login.ts` | Which requirements this file serves |
+| `stride impact --diff` | Which requirements the current changes could break |
+| `stride trace AUTH-003` | Its proof: tests, results, approvals |
+| `stride map` | Mapped, shared and unmapped code |
+| `stride gaps` | Requirements with no passing test |
 
-**What I advise against:** a graph database, embeddings, or a general code-knowledge graph. Agents already search code well and others are building those. Stride's graph covers intent and proof only.
+**Limits, stated plainly**
+
+- Searching cannot disappear completely. New features have no code yet, and unmapped areas need a first read.
+- Coverage per test is needed for function links. Python and TypeScript come first. Other languages get requirement-to-test links, plus function links proposed from the change, marked declared.
+- Linking requirements to code is not new; artgraph does it with hand-written tags. What Stride adds is links that come from test runs and are used as the agent's main way of navigating.
+- Whether this beats plain search is unproven. Section 11 tests it directly.
+
+**Still not planned:** a graph database, embeddings or AI-written links.
 
 ### 7.3 The gate
 
@@ -200,8 +244,9 @@ flowchart LR
 | 6 | The spec changed after it was approved | Approval is void |
 | 7 | A waiver has expired or has no owner | Block |
 | 8 | The PR edits gate settings, CI files or deletes linked tests | Needs a code owner |
-| 9 | Code changed that no linked test reaches | Warn |
+| 9 | Changed code belongs to no requirement | Warn |
 | 10 | A new test also passes on the old code | Warn; block at the controlled level |
+| 11 | The committed map differs from the one CI rebuilt | Block; `stride sync` fixes it |
 
 **Why an agent cannot simply approve itself.** Anything run on the agent's machine is advisory. The result that counts comes from CI, using the gate settings from the target branch and not from the PR. Approval comes from the hosting platform's review by a named person, tied to a hash of the spec text. This needs branch protection turned on, and `stride doctor` checks that it is.
 
@@ -239,6 +284,26 @@ The interactive version, with the exact files each step writes, is the [Stride p
 | The gate | `stride-prove` | Green | Nothing; runs in CI | All rules pass |
 | Read and merge | none, on purpose | White: you | Merge | You read the code too |
 | Learn from use | `stride-fix` | Lime | New change, failing test | The bug is reproduced |
+
+**What each step does with the spec graph**
+
+| Step | Reads from the graph | Adds to the graph |
+|---|---|---|
+| Set up | Nothing | Every function in the repository, all unmapped |
+| Interview | Nothing | Goals and decisions |
+| Scaffold | Decisions | The first functions, marked as foundation |
+| Map one area | Functions in that area and who calls them. The one step where broad reading is expected. | Behaviour found, open doubts |
+| Record today | One function at a time | Inferred requirements, linked by test runs |
+| Confirm | Each requirement beside its code | Your acceptance |
+| Size the change | Requirement titles, then the code behind the closest ones | The paths at risk |
+| Specify | Neighbouring requirements, so clashes show early | New requirements, with the code they are expected to touch |
+| Slice | Shared code, to see where slices would collide | Order of work |
+| Approve the plan | Existing requirements that share code with this change | Your approval |
+| Build a slice | `stride context`: exact functions, callers and tests | New functions and tests, linked when they pass |
+| Review | From requirement to code, then back from changed code to requirement | Code that no requirement explains |
+| Ship | The links from this branch | The committed map |
+| The gate | The map, rebuilt from the test run | The result |
+| Learn from use | From the symptom to its requirement, then to the function | The missing example |
 
 Three details that follow from how Git hosts work:
 
@@ -284,6 +349,8 @@ This replaces "sprints". A sprint is a period of time; what Stride tracks is a c
 
 ### 7.7 Existing codebases
 
+A brownfield project starts with every function known and none explained. Each adopted area turns unmapped code into mapped code, and the agent searches less there from then on.
+
 `stride-map` and `stride-baseline` draft requirements from existing tests and code, marked `inferred`. Inferred requirements never block. A person promotes them one at a time. The gate therefore applies only to accepted specs and new changes, so a large old repository can start on day one without hundreds of failures.
 
 ### 7.8 Evidence pack and profiles
@@ -300,7 +367,7 @@ A **profile** is a file mapping an outside control to graph queries, for example
 | Install | `pip install stridekit` or `uv tool install stridekit` (decided) | `maturin` packs the compiled `stride` binary into a normal wheel. Users need no Rust. |
 | Python API | None at launch | The package installs only a command, so it cannot clash with the unrelated `stride` package on PyPI. Bindings can be added later with PyO3 if someone needs them. |
 | Core | A pure library crate: files in, graph and findings out | Easy to test, and the CLI and CI action stay thin |
-| Crates | `clap`, `serde`, `pulldown-cmark`, `quick-xml`; call the user's own `git` | Small, common dependencies. Supabase, keyring, pyfiglet, questionary and the 9-format converter all go. |
+| Crates | `clap`, `serde`, `pulldown-cmark`, `quick-xml`, `tree-sitter` for reading code; call the user's own `git` | Small, common dependencies. Supabase, keyring, pyfiglet, questionary and the 9-format converter all go. |
 | Network | None. No account, no telemetry. | Regulated teams will ask first |
 | MCP server | Not at launch | Agents can already call a CLI that returns JSON |
 | Interop | Read OpenSpec and Spec Kit folders after launch | Lets their users add the gate without switching |
@@ -312,6 +379,8 @@ crates/
   stride-core/        library, no terminal output
     model.rs          requirements, changes, links, findings
     parse/            specs, changes, JUnit, coverage
+    code/             functions, imports and calls, one grammar per language
+    link.rs           match requirements to functions, rank shared code
     graph.rs          build and query
     rules/            one file per gate rule
     git.rs            compare against the target branch
@@ -378,26 +447,31 @@ Each phase ends on a test, not a date. I left out calendar estimates because the
 - Spec format, IDs, change files, JUnit reading, the graph, and `trace`, `gaps`, `next` and `status`.
 - *Exit:* the section 3 failure is a regression test: a folder of empty or ticked files can never show as done. Stride's own requirements are written in `specs/` and traced.
 
-**Phase 2. Merge gate**
-- Rules 1 to 9, approvals tied to text, waivers, GitHub Action, `doctor`.
+**Phase 2. Spec graph**
+- Read functions and calls in TypeScript and Python. Links from test runs, shared-code ranking, committed maps, and `index`, `context`, `impact`, `map` and `sync`.
+- Built before the gate and skills, because both depend on it and it is the riskiest idea.
+- *Exit:* on three real repositories, the right function is in the first five that `stride context` lists for at least 80% of a hand-checked set of requirements. Maps survive a file move and a rename. If ranking misses this after a serious attempt, stop at requirement-to-test links and rethink.
+
+**Phase 3. Merge gate**
+- Rules 1 to 9 and 11, approvals tied to text, waivers, GitHub Action, `doctor`.
 - *Exit:* an adversarial suite in which an agent tries to cheat (self-approval, skipped tests, fake tags, edited settings, deleted tests). Every attempt is blocked or explicitly documented as a limit. Stride's own PRs must pass the gate from here on.
 
-**Phase 3. Skills**
+**Phase 4. Skills**
 - The skills, hooks, `next`, `done` and `guard`. Full tests on Claude Code, Copilot, Codex and Cursor first, then the rest of the hooks group.
 - *Exit:* each skill beats no skill on its own test set, inside the word budget. A new user gets from install to a first gated change in under 15 minutes.
 
-**Phase 4. Existing code and benchmark**
-- `stride-map`, `stride-baseline`, `impact`, coverage links for Python and TypeScript, rule 10, and the benchmark in section 11.
+**Phase 5. Existing code and benchmark**
+- `stride-map`, `stride-baseline`, rule 10, and the benchmark in section 11.
 - *Exit:* three real open-source repositories adopted. Benchmark results reviewed against the kill criteria.
 
-**Phase 5. Controlled profile**
+**Phase 6. Controlled profile**
 - Evidence pack, signing, one compliance profile.
 - *Exit:* someone who works with that standard for a living reviews a sample pack. Do not launch the claim without this.
 
-**Phase 6. Launch**
+**Phase 7. Launch**
 - *Exit criteria before going public:* five outside teams used it for real changes, at least three kept it on after two weeks, no open bug that lets a bad merge through, and docs tested by a stranger.
 
-**If you want the smallest useful release,** phases 0 to 3 are a credible public beta. Phases 4 and 5 are what justify the word "better".
+**If you want the smallest useful release,** phases 0 to 4 are a credible public beta. Phases 5 and 6 are what justify the word "better".
 
 ## 11. Proving it is better
 
@@ -412,6 +486,7 @@ Each phase ends on a test, not a date. I left out calendar estimates because the
 | Correctness | Hidden acceptance tests the agent never sees |
 | Regressions | Earlier behaviour still working after later changes |
 | Drift caught | Contradictions planted on purpose: how many are found, how many false alarms |
+| Navigation | Searches and files opened before the first correct edit. Run Stride twice, with and without the spec graph, to isolate its effect. |
 | Cost | Tokens and time per accepted change |
 | Human effort | Minutes to review, and whether reviewers spot planted faults |
 
@@ -419,7 +494,7 @@ Each phase ends on a test, not a date. I left out calendar estimates because the
 
 **Targets, set before seeing any data:** catches at least 80% of planted contradictions, under 10% false alarms, and no more than 1.3 times the cost of a plain agent on standard changes.
 
-**Kill criteria:** if Stride does not beat a plain agent on regressions or drift, do not launch it as a better way to build. Reposition it as an evidence tool for audits, or stop.
+**Kill criteria:** if the spec graph does not cut searches and files opened by at least 30% without hurting correctness, stop presenting it as navigation and keep it for impact and proof. If Stride does not beat a plain agent on regressions or drift, do not launch it as a better way to build. Reposition it as an evidence tool for audits, or stop.
 
 ## 12. Decisions for you
 
@@ -451,10 +526,11 @@ A naming risk to accept knowingly: security teams already use STRIDE for threat 
 
 | Risk | Response |
 |---|---|
-| Spec Kit or OpenSpec ships the same gate | Likely. Move quickly on phases 1 and 2, support their formats, and stay neutral across tools. |
+| Spec Kit or OpenSpec ships the same gate | Likely. Move quickly on phases 1 to 3, support their formats, and stay neutral across tools. |
 | It feels like bureaucracy | Patch level by default for small changes; inferred specs never block |
 | Agents write empty tests to satisfy the gate | Rules 9 and 10, planted-fault tests, and honest documentation |
 | Better models make process unnecessary | Skills are disposable. Approval and proof are still needed when models improve. |
+| Links are too noisy to navigate by | Rank shared code last, test the ranking in phase 2, and always allow search as the fallback |
 | False alarms from rules 3 and 4 | Reaffirming takes one command; measure the rate in the benchmark |
 | Compliance claims go too far | Say "produces evidence for", never "compliant". Expert review before release. |
 | One maintainer | Small core, no hosted service. Agents are described in data files, so adding one needs no Rust. |

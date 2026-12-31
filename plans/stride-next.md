@@ -292,6 +292,44 @@ This replaces "sprints". A sprint is a period of time; what Stride tracks is a c
 
 A **profile** is a file mapping an outside control to graph queries, for example "CC8.1: every merged change has an approval by someone other than its author". Ship one profile at launch and let domain experts review more.
 
+### 7.9 Tools Stride connects to instead of rebuilding
+
+Stride owns requirements, approvals and proof. For everything else it uses what the project already has.
+
+**Three rules**
+
+1. **Optional.** Every step works with plain search. A connected tool makes it faster.
+2. **Never proof.** A code graph guesses what might be affected. Only test runs, coverage and approvals count at the gate.
+3. **The user installs them.** Stride detects and recommends tools; it does not bundle them. This avoids license problems and surprise telemetry.
+
+| Job | First choice | Also support | Used in |
+|---|---|---|---|
+| Navigate code, find callers | CodeGraph (MIT) | Graphify (Apache-2.0 and MIT), codebase-memory-mcp (MIT) | Map, Specify, Review |
+| Which tests a change reaches | CodeGraph `affected --json` | codebase-memory-mcp, code-review-graph (MIT) | Build, `stride impact` |
+| Search by meaning | Semble (MIT) | | Map, Learn from use |
+| Search by code shape | ast-grep (MIT) | | Baseline, Review |
+| Current library docs | Context7 (MIT client, hosted service) | docs-mcp-server (MIT, self-hosted) | Scaffold, Build |
+| Are the tests any good | Stryker, mutmut, cargo-mutants | Hypothesis | Review, controlled level |
+| Coverage of changed lines | diff-cover (Apache-2.0) | | Gate rule 9 |
+| Security findings | Semgrep (LGPL-2.1 or later) | | Review, controlled level |
+| UI evidence | Playwright (Apache-2.0) | | Build, evidence page |
+| Shorter command output | RTK | | Any step, with care |
+| Skill ideas and distribution | mattpocock/skills (MIT), `npx skills` | | Discover, Build, Learn from use |
+| Long task queues | Beads (MIT) | | Optional export of slices |
+
+**How it connects.** `stride.toml` gets a `[tools]` section with one entry per job. `stride doctor` detects installed tools and suggests one that is missing. `stride next` then names the tool in its instructions, for example "find callers with `codegraph callers`". Skills never mention a specific product, so changing tools does not change the skills.
+
+**Known problems**
+
+- **GitNexus** is licensed for noncommercial use only, so do not recommend it by default.
+- **Serena** is now GPL-3.0 or later. Users can run it beside Stride; do not bundle or copy from it.
+- **CodeGraph** collects anonymous usage statistics and its installer asks first. **docs-mcp-server** has telemetry on by default. `stride doctor` should say so.
+- **RTK** shortens test output before the agent sees it. Stride must read the JUnit file, never the console. Part of RTK is under BUSL-1.1, not an open-source license.
+- **Several graph tools install their own hooks and edit `AGENTS.md`.** Stride must keep to its own marked block and leave their hooks in place.
+- **All speed and token savings are the vendors' own numbers.** Include one navigation tool as an extra arm in the section 11 benchmark before claiming a benefit.
+
+Not tested hands-on yet. Before writing an adapter, run each first choice on one real repository and record its output format.
+
 ## 8. Technical choices
 
 | Choice | Recommendation | Reason |
@@ -387,7 +425,7 @@ Each phase ends on a test, not a date. I left out calendar estimates because the
 - *Exit:* each skill beats no skill on its own test set, inside the word budget. A new user gets from install to a first gated change in under 15 minutes.
 
 **Phase 4. Existing code and benchmark**
-- `stride-map`, `stride-baseline`, `impact`, coverage links for Python and TypeScript, rule 10, and the benchmark in section 11.
+- `stride-map`, `stride-baseline`, `impact`, the tool connections in section 7.9, coverage links for Python and TypeScript, rule 10, and the benchmark in section 11.
 - *Exit:* three real open-source repositories adopted. Benchmark results reviewed against the kill criteria.
 
 **Phase 5. Controlled profile**
@@ -515,6 +553,10 @@ Hosted dashboard, accounts, agent personas, multi-agent orchestration, spec-to-c
 - [A3] Excerpts: [Factory hooks](https://docs.factory.ai/reference/hooks-reference), [Kiro hooks](https://kiro.dev/docs/hooks/types/), [Cline hooks](https://cline.bot/blog/cline-v3-36-hooks), [Antigravity, third party](https://www.prismor.dev/guides/cover-other-agents)
 - [A4] [Stack Overflow 2026 survey](https://survey.stackoverflow.co/2026/ai/data/ai-code-agent). Excerpt.
 - [A5] [Claude Code and AGENTS.md](https://max.nardit.com/articles/claude-code-reads-agents-md). Excerpt, third party.
+
+**Connected tools** (section 7.9). READMEs through a fetch summary; versions and licenses from PyPI and npm on 31 December 2026.
+- [CodeGraph](https://github.com/colbymchenry/codegraph), [Graphify](https://github.com/Graphify-Labs/graphify), [codebase-memory-mcp](https://github.com/DeusData/codebase-memory-mcp), [code-review-graph](https://github.com/tirth8205/code-review-graph), [Semble](https://github.com/MinishLab/semble), [Serena](https://github.com/oraios/serena), [Context7](https://github.com/upstash/context7), [docs-mcp-server](https://github.com/arabold/docs-mcp-server), [RTK](https://github.com/rtk-ai/rtk), [mattpocock/skills](https://github.com/mattpocock/skills), [Beads](https://github.com/gastownhall/beads)
+- Registry data only: ast-grep, Stryker, mutmut, Hypothesis, diff-cover, Semgrep, Playwright, GitNexus. cargo-mutants: search excerpt only.
 
 **Regulation**
 - [G1] [SOC 2 and AI-generated code](https://topdevz.com/blog/soc-2-and-ai-generated-code-what-auditors-ask-in-2026/). Excerpt.

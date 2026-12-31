@@ -256,25 +256,61 @@ A **profile** is a file mapping an outside control to graph queries, for example
 
 | Choice | Recommendation | Reason |
 |---|---|---|
-| Language | Python 3.11+, installed with `uv` | You know it, and the work is parsing text and XML |
-| Package | Keep `stridekit`; rename the import from `stride` to `stridekit` | `stride` is taken on PyPI and npm, and the import name could clash |
-| Core | A pure library: files in, graph and findings out | Easy to test, and the CLI and CI action stay thin |
-| Dependencies | Typer, Pydantic, a Markdown parser | Drop Supabase, keyring, pyfiglet, questionary and the 9-format converter |
+| Language | **Rust** for the core and the CLI (decided) | One self-contained binary. It starts fast enough to run on every agent stop and commit. |
+| Install | `pip install stridekit` or `uv tool install stridekit` (decided) | `maturin` packs the compiled `stride` binary into a normal wheel. Users need no Rust. |
+| Python API | None at launch | The package installs only a command, so it cannot clash with the unrelated `stride` package on PyPI. Bindings can be added later with PyO3 if someone needs them. |
+| Core | A pure library crate: files in, graph and findings out | Easy to test, and the CLI and CI action stay thin |
+| Crates | `clap`, `serde`, `pulldown-cmark`, `quick-xml`; call the user's own `git` | Small, common dependencies. Supabase, keyring, pyfiglet, questionary and the 9-format converter all go. |
 | Network | None. No account, no telemetry. | Regulated teams will ask first |
 | MCP server | Not at launch | Agents can already call a CLI that returns JSON |
 | Interop | Read OpenSpec and Spec Kit folders after launch | Lets their users add the gate without switching |
 
 ```text
-src/stridekit/
-  model.py       requirements, changes, links, findings
-  parse/         specs, changes, JUnit, coverage
-  graph.py       build and query
-  rules/         one file per gate rule
-  git.py         compare against the target branch
-  cli.py         thin commands
-skills/          the five skills and their tests
-action/          GitHub Action
-bench/           public benchmark
+Cargo.toml            workspace
+pyproject.toml        maturin settings: wheel name, binary
+crates/
+  stride-core/        library, no terminal output
+    model.rs          requirements, changes, links, findings
+    parse/            specs, changes, JUnit, coverage
+    graph.rs          build and query
+    rules/            one file per gate rule
+    git.rs            compare against the target branch
+  stride-cli/         the `stride` command
+skills/               the five skills and their tests
+action/               GitHub Action
+bench/                public benchmark (Python scripts are fine here)
+```
+
+**This is a new core, not a line-by-line port.** The Python code holds the faults in section 3, so translating it would carry them over. The Rust core is written from the specs instead.
+
+**Packaging was tested.** A small trial with these crates built a 0.5 MB Linux wheel in 19 seconds, installed with plain `pip`, read a requirement ID from a Markdown file and started in about 2 ms. Today's Python CLI takes about 540 ms to show its help.
+
+**Release build matrix:** Linux x86-64 and ARM (glibc and musl), macOS Apple silicon and Intel, Windows x86-64. Two things to get right:
+
+- Linux wheels must be built against an old glibc (`manylinux2014`). The trial wheel, built on this machine, needs glibc 2.34 or newer and would not install on older servers.
+- On a platform without a wheel, `pip` tries to compile from source and needs Rust. The install page must say so.
+
+The same binaries go on GitHub Releases, for CI systems without Python.
+
+### Flow for new and existing projects
+
+```mermaid
+flowchart TD
+  subgraph Greenfield
+    G1[Set up] --> G2[Interview] --> G3[Draft first specs] --> G4[Pick a walking skeleton]
+  end
+  subgraph Brownfield
+    B1[Set up] --> B2[Map one area] --> B3[Draft what it does today] --> B4[Confirm or correct]
+  end
+  G4 --> S{Size the change}
+  B4 --> S
+  S -->|patch| K{Gate in CI}
+  S -->|standard or controlled| P[Shape] --> A[Approve one page] --> D[Build a slice] --> R[Review the diff] --> K
+  K -->|proof missing| D
+  K -->|requirement was wrong| P
+  K -->|proof complete| M[Merge] --> O[Run and learn]
+  O -->|bug or new need| S
+  O -->|unmapped area, brownfield| B2
 ```
 
 ## 9. Removing the old version
@@ -292,8 +328,9 @@ There is nothing to migrate, but do this in order:
 Each phase ends on a test, not a date. I left out calendar estimates because they depend on your hours and on pilot users.
 
 **Phase 0. Clean slate**
-- Section 9, steps 1 to 3. New skeleton, CI, linting and tests from the first commit.
-- *Exit:* CI is green on an empty but installable package. Nothing from the old version remains.
+- Section 9, steps 1 to 3. CI, linting and tests from the first commit.
+- A Rust workspace, plus wheel builds for every platform in section 8.
+- *Exit:* CI is green, and `pip install` of the built wheel runs `stride --version` on Linux, macOS and Windows. Nothing from the old version remains.
 
 **Phase 1. Trace kernel**
 - Spec format, IDs, change files, JUnit reading, the graph, and `trace`, `gaps`, `next` and `status`.
@@ -379,6 +416,7 @@ A naming risk to accept knowingly: security teams already use STRIDE for threat 
 | False alarms from rules 3 and 4 | Reaffirming takes one command; measure the rate in the benchmark |
 | Compliance claims go too far | Say "produces evidence for", never "compliant". Expert review before release. |
 | One maintainer | Small core, few agents tested, no hosted service |
+| Rust slows early changes and narrows who can contribute | Keep rules small and separate. Skills, templates and the benchmark need no Rust. |
 
 ## 15. Not in the first release
 
@@ -387,7 +425,7 @@ Hosted dashboard, accounts, agent personas, multi-agent orchestration, spec-to-c
 ## 16. First pull requests
 
 1. Pause docs deployment and tag `legacy-1.0.1`.
-2. Remove the old package; add the new skeleton with CI.
+2. Remove the old package; add the Rust workspace, `maturin` packaging and CI wheel builds.
 3. Write `specs/` for Stride itself: spec format, graph and gate rules.
 4. Spec parser and ID rules, with tests.
 5. JUnit reader, graph, `stride trace` and `stride gaps`.
